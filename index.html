@@ -1488,6 +1488,53 @@ const PHONEME_MAP = {
   Z: { tts: 'zuh',   desc: '/z/ as in zebra'    },
 };
 
+
+// ── SYNTHESIZED PHONEMES ──────────────────────────────
+// Browser TTS mangles pure sounds (reads "suh" as "sue", "luh" as letters).
+// Continuant sounds are generated directly so they're always correct.
+const SYNTH_SOUNDS = {
+  S:{noise:[6500,1.2],dur:0.8}, Z:{noise:[6000,1.2],buzz:120,dur:0.8},
+  F:{noise:[3500,0.5],dur:0.8}, V:{noise:[3000,0.5],buzz:120,dur:0.8},
+  H:{noise:[1500,0.6],dur:0.5},
+  M:{buzz:120,formants:[250,1100,2200],nasal:true,dur:0.9},
+  N:{buzz:120,formants:[250,1700,2600],nasal:true,dur:0.9},
+  L:{buzz:120,formants:[400,1200,2700],dur:0.9},
+  R:{buzz:120,formants:[420,1250,1650],dur:0.9},
+};
+function playSynthPhoneme(l) {
+  const def = SYNTH_SOUNDS[(l||'').toUpperCase()];
+  if (!def) return 0;
+  const ctx = getAudioCtx(); if (!ctx) return 0;
+  const t0 = ctx.currentTime + 0.02, d = def.dur;
+  const out = ctx.createGain();
+  out.gain.setValueAtTime(0.0001, t0);
+  out.gain.exponentialRampToValueAtTime(0.9, t0+0.08);
+  out.gain.setValueAtTime(0.9, t0+d-0.15);
+  out.gain.exponentialRampToValueAtTime(0.0001, t0+d);
+  out.connect(ctx.destination);
+  if (def.noise) {
+    const n = Math.floor(ctx.sampleRate*d), buf = ctx.createBuffer(1,n,ctx.sampleRate), data = buf.getChannelData(0);
+    for (let i=0;i<n;i++) data[i]=Math.random()*2-1;
+    const src = ctx.createBufferSource(); src.buffer = buf;
+    const bp = ctx.createBiquadFilter(); bp.type='bandpass'; bp.frequency.value=def.noise[0]; bp.Q.value=def.noise[1];
+    const g = ctx.createGain(); g.gain.value = def.buzz ? 0.6 : 1.4;
+    src.connect(bp); bp.connect(g); g.connect(out); src.start(t0); src.stop(t0+d);
+  }
+  if (def.buzz) {
+    const osc = ctx.createOscillator(); osc.type='sawtooth'; osc.frequency.value = def.buzz;
+    const g = ctx.createGain(); g.gain.value = def.noise ? 0.25 : 1;
+    if (def.formants) {
+      def.formants.forEach((f,i)=>{
+        const bp = ctx.createBiquadFilter(); bp.type='bandpass'; bp.frequency.value=f; bp.Q.value=8;
+        const fg = ctx.createGain(); fg.gain.value = [1,0.6,0.3][i];
+        osc.connect(bp); bp.connect(fg); fg.connect(out);
+      });
+    } else { osc.connect(g); g.connect(out); }
+    osc.start(t0); osc.stop(t0+d);
+  }
+  return d;
+}
+
 function soundOf(l) {
   return (PHONEME_MAP[l.toUpperCase()] || { tts: l.toLowerCase() }).tts;
 }
@@ -1503,6 +1550,16 @@ function playLetterSound(l) {
   const exWord = letterData ? letterData.word.toLowerCase() : l.toLowerCase();
 
   window.speechSynthesis.cancel();
+  const sd = playSynthPhoneme(l);
+  if (sd) {
+    const w = new SpeechSynthesisUtterance(exWord);
+    w.rate = 0.75; w.pitch = 1.05; w.volume = 1;
+    const vs = window.speechSynthesis.getVoices();
+    const nv = vs.find(v => v.name.includes('Samantha') || v.name.includes('Karen') || v.name.includes('Daniel'));
+    if (nv) w.voice = nv;
+    setTimeout(()=> window.speechSynthesis.speak(w), sd*1000 + 250);
+    return;
+  }
 
   // Utterance 1: phoneme once, slow and clear
   const u1 = new SpeechSynthesisUtterance(ph);
@@ -1525,6 +1582,7 @@ function playLetterSound(l) {
 function playPhoneme(l) {
   if (!('speechSynthesis' in window)) return;
   window.speechSynthesis.cancel();
+  if (playSynthPhoneme(l)) return;
   const u = new SpeechSynthesisUtterance(soundOf(l));
   u.rate = 0.55; u.pitch = 1.2; u.volume = 1;
   const voices = window.speechSynthesis.getVoices();
